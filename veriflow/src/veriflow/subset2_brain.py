@@ -146,7 +146,7 @@ def _gemini_analysis(
     }
 
 
-def run_subset2(run_dir: Path, target_url: str, model: str = "gemini-2.5-flash") -> dict[str, Any]:
+def run_subset2(run_dir: Path, target_url: str, model: str = "gemini-3.5-flash-lite") -> dict[str, Any]:
     telemetry = _load_telemetry(run_dir)
     shots = _resolve_screenshots(run_dir, telemetry)
 
@@ -184,7 +184,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Veriflow Subset 2 multimodal brain analyzer")
     parser.add_argument("--run-dir", required=True, help="Run directory containing artifacts/telemetry_report.json")
     parser.add_argument("--target-url", required=True)
-    parser.add_argument("--model", default="gemini-2.5-flash")
+    parser.add_argument("--model", default="gemini-3.5-flash-lite")
     args = parser.parse_args()
 
     run_dir = Path(args.run_dir)

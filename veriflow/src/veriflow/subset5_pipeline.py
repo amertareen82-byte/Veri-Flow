@@ -39,7 +39,7 @@ def run_pipeline(
     run_dir: Path,
     db_path: Path,
     run_id: str | None = None,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
     max_clicks: int = 12,
     max_shots: int = 6,
     timeout_ms: int = 20000,
@@ -127,7 +127,7 @@ def main() -> None:
     parser.add_argument("--run-dir", required=True, help="Directory for run artifacts and reports")
     parser.add_argument("--db", required=True, help="Path to SQLite state DB")
     parser.add_argument("--run-id", default=None, help="Optional run identifier")
-    parser.add_argument("--model", default="gemini-2.5-flash", help="Gemini model for Subset 2")
+    parser.add_argument("--model", default="gemini-3.5-flash-lite", help="Gemini model for Subset 2")
     parser.add_argument("--max-clicks", type=int, default=12)
     parser.add_argument("--max-shots", type=int, default=6)
     parser.add_argument("--timeout-ms", type=int, default=20000)
