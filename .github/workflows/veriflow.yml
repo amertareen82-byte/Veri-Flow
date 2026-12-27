@@ -1,0 +1,54 @@
+name: Veriflow QA Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  veriflow:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install playwright google-genai
+          python3 -m playwright install chromium
+          python3 -m playwright install-deps chromium
+
+      - name: Run Veriflow Subset 5 pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 veriflow/src/veriflow/subset5_pipeline.py \
+            --url https://example.com \
+            --run-dir /tmp/vf_ci \
+            --db /tmp/vf_ci/veriflow_state.sqlite \
+            --run-id "ci_${{ github.run_id }}" \
+            --clean-artifacts \
+            --fail-on-regression \
+            --fail-on-status FAIL \
+            --max-clicks 8
+
+      - name: Upload Veriflow reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veriflow-reports
+          path: |
+            /tmp/vf_ci/pipeline_manifest.json
+            /tmp/vf_ci/analysis.json
+            /tmp/vf_ci/report.json
+            /tmp/vf_ci/report.md
+            /tmp/vf_ci/report.html
