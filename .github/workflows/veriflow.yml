@@ -20,6 +20,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Restore Veriflow SQLite state
+        uses: actions/cache@v4
+        with:
+          path: /tmp/vf_ci/veriflow_state.sqlite
+          key: veriflow-sqlite-${{ github.run_id }}
+          restore-keys: |
+            veriflow-sqlite-
+
       - name: Install dependencies
         run: |
           python3 -m pip install --upgrade pip
