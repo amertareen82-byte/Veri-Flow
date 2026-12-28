@@ -25,5 +25,5 @@ Modular QA and regression-testing pipeline combining Playwright browser telemetr
 
 1. Clone the repository and enter the project directory:
    ```bash
-   git clone [https://github.com/amertareen82-byte/Veri-Flow.git](https://github.com/amertareen82-byte/Veri-Flow.git)
+   git clone https://github.com/amertareen82-byte/Veri-Flow.git
    cd Veri-Flow
