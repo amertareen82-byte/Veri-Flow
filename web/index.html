@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Veriflow — Automated QA Pipeline</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #121826;
+      --border: #243047;
+      --text: #e6edf7;
+      --muted: #8fa0b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --pass: #10b981;
+      --fail: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; padding: 32px 16px; }
+    .container { max-width: 820px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 2rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); margin: 0 0 28px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    input[type="url"], input[type="number"] {
+      width: 100%; padding: 11px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: #0d1320; color: var(--text); font-size: 0.95rem;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; margin-top: 14px; align-items: end; }
+    .checkbox { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.88rem; margin-top: 12px; }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 8px;
+      padding: 11px 22px; font-size: 0.95rem; font-weight: 600; cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; }
+    .badge.pass { background: rgba(16, 185, 129, 0.16); color: var(--pass); border: 1px solid var(--pass); }
+    .badge.fail { background: rgba(239, 68, 68, 0.16); color: var(--fail); border: 1px solid var(--fail); }
+    .badge.neutral { background: rgba(59, 130, 246, 0.15); color: #93c5fd; border: 1px solid var(--border); }
+    .links a { color: #60a5fa; text-decoration: none; margin-right: 14px; font-size: 0.9rem; }
+    .links a:hover { text-decoration: underline; }
+    pre {
+      background: #0d1320; border: 1px solid var(--border); border-radius: 8px;
+      padding: 14px; overflow-x: auto; font-size: 0.82rem; color: #cbd5e1; max-height: 360px;
+    }
+    .error { color: var(--fail); margin-top: 12px; font-size: 0.9rem; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Veriflow</h1>
+    <p class="subtitle">Automated Playwright + Gemini QA &amp; regression checking</p>
+
+    <div class="card">
+      <form id="qaForm">
+        <label for="url">Target URL</label>
+        <input id="url" type="url" placeholder="https://example.com" value="https://example.com" required />
+
+        <div class="row">
+          <div>
+            <label for="maxClicks">Max Clicks</label>
+            <input id="maxClicks" type="number" min="1" max="20" value="6" />
+          </div>
+          <div>
+            <label for="maxShots">Max Shots</label>
+            <input id="maxShots" type="number" min="1" max="10" value="4" />
+          </div>
+          <button id="runBtn" type="submit">Run QA</button>
+        </div>
+
+        <label class="checkbox">
+          <input id="liveAi" type="checkbox" checked />
+          Require Live Gemini AI (<code>--require-live-ai</code>)
+        </label>
+      </form>
+      <div id="errorBox" class="error hidden"></div>
+    </div>
+
+    <div id="resultCard" class="card hidden">
+      <div class="status-bar">
+        <span id="statusBadge" class="badge"></span>
+        <span id="modeBadge" class="badge neutral"></span>
+        <span id="regBadge" class="badge neutral"></span>
+        <span id="runIdText" style="color: var(--muted); font-size: 0.85rem;"></span>
+      </div>
+      <div class="links" style="margin-bottom: 12px;">
+        <a id="linkHtml" target="_blank">Open report.html</a>
+        <a id="linkMd" target="_blank">Open report.md</a>
+        <a id="linkJson" target="_blank">Open report.json</a>
+      </div>
+      <pre id="rawOutput"></pre>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById("qaForm");
+    const runBtn = document.getElementById("runBtn");
+    const errorBox = document.getElementById("errorBox");
+    const resultCard = document.getElementById("resultCard");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.classList.add("hidden");
+      resultCard.classList.add("hidden");
+      runBtn.disabled = true;
+      runBtn.textContent = "Running...";
+
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: document.getElementById("url").value,
+            max_clicks: Number(document.getElementById("maxClicks").value),
+            max_shots: Number(document.getElementById("maxShots").value),
+            require_live_ai: document.getElementById("liveAi").checked,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Run failed");
+
+        const statusBadge = document.getElementById("statusBadge");
+        statusBadge.textContent = data.final_status;
+        statusBadge.className = "badge " + (data.final_status === "PASS" ? "pass" : "fail");
+
+        document.getElementById("modeBadge").textContent = "Mode: " + data.mode;
+        document.getElementById("regBadge").textContent = "Regression: " + data.regression;
+        document.getElementById("runIdText").textContent = data.run_id;
+
+        document.getElementById("linkHtml").href = data.links.html;
+        document.getElementById("linkMd").href = data.links.md;
+        document.getElementById("linkJson").href = data.links.json;
+        document.getElementById("rawOutput").textContent = JSON.stringify(data.analysis, null, 2);
+
+        resultCard.classList.remove("hidden");
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove("hidden");
+      } finally {
+        runBtn.disabled = false;
+        runBtn.textContent = "Run QA";
+      }
+    });
+  </script>
+</body>
+</html>
