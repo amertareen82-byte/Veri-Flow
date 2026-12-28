@@ -1,5 +1,7 @@
 # Veriflow
 
+[![Veriflow QA Pipeline](https://github.com/amertareen82-byte/Veri-Flow/actions/workflows/veriflow.yml/badge.svg)](https://github.com/amertareen82-byte/Veri-Flow/actions/workflows/veriflow.yml)
+
 Modular QA and regression-testing pipeline combining Playwright browser telemetry, multimodal Gemini analysis (`gemini-3.5-flash-lite`), SQLite state tracking, multi-format reports, and GitHub Actions CI.
 
 ## Architecture (5 Subsets)
