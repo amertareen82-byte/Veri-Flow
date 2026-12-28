@@ -140,7 +140,28 @@
         document.getElementById("linkHtml").href = data.links.html;
         document.getElementById("linkMd").href = data.links.md;
         document.getElementById("linkJson").href = data.links.json;
-        document.getElementById("rawOutput").textContent = JSON.stringify(data.analysis, null, 2);
+        const a = data.analysis || {};
+        const r = data.report || {};
+        const summary = a.summary || a.overview || a.explanation || r.summary || "No plain-English summary returned.";
+        const issues = Array.isArray(a.issues) ? a.issues : (Array.isArray(a.findings) ? a.findings : []);
+        const lines = [
+          `Status: ${data.final_status}`,
+          `Regression Detected: ${data.regression ? "Yes" : "No"}`,
+          `AI Mode: ${data.mode}`,
+          "",
+          "Summary:",
+          typeof summary === "string" ? summary : JSON.stringify(summary, null, 2),
+        ];
+        if (issues.length) {
+          lines.push("", "Findings:");
+          issues.forEach((item, i) => {
+            const text = typeof item === "string" ? item : (item.message || item.title || item.description || JSON.stringify(item));
+            lines.push(`${i + 1}. ${text}`);
+          });
+        } else {
+          lines.push("", "Findings: No major issues flagged.");
+        }
+        document.getElementById("rawOutput").textContent = lines.join("\n");
 
         resultCard.classList.remove("hidden");
       } catch (err) {
