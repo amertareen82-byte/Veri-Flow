@@ -1,0 +1,106 @@
+name: Veriflow Scheduled Daily QA
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      max_clicks:
+        description: "Max clicks per URL"
+        required: false
+        default: "6"
+      max_shots:
+        description: "Max screenshots per URL"
+        required: false
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veriflow-scheduled-qa
+  cancel-in-progress: false
+
+jobs:
+  scheduled-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PYTHONPATH: ${{ github.workspace }}/veriflow/src
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate GEMINI_API_KEY secret
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "Missing GEMINI_API_KEY repository/environment secret."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f pyproject.toml ]; then
+            pip install -e .
+          fi
+          if [ -f veriflow/pyproject.toml ]; then
+            pip install -e ./veriflow --no-build-isolation || true
+          fi
+          pip install playwright google-genai
+
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Restore SQLite regression state cache
+        id: state-cache
+        uses: actions/cache@v4
+        with:
+          path: .veriflow_state
+          key: veriflow-sqlite-${{ github.ref_name }}-${{ github.run_number }}
+          restore-keys: |
+            veriflow-sqlite-${{ github.ref_name }}-
+            veriflow-sqlite-
+
+      - name: Prepare target URLs list
+        run: |
+          mkdir -p /tmp/vf_schedule
+          cat <<'URLS' > /tmp/vf_schedule/urls.txt
+          https://example.com
+          https://httpbin.org/html
+          https://www.iana.org/domains/reserved
+          URLS
+
+      - name: Run Veriflow batch QA with live Gemini AI
+        id: run-qa
+        run: |
+          mkdir -p .veriflow_state /tmp/vf_schedule/runs
+          RUN_ID="sched_${{ github.run_number }}_${{ github.run_attempt }}"
+          MAX_CLICKS="${{ github.event.inputs.max_clicks || '6' }}"
+          MAX_SHOTS="${{ github.event.inputs.max_shots || '4' }}"
+
+          python veriflow/src/veriflow/subset5_pipeline.py \
+            --urls-file /tmp/vf_schedule/urls.txt \
+            --run-dir /tmp/vf_schedule/runs \
+            --db .veriflow_state/veriflow_state.sqlite \
+            --run-id "$RUN_ID" \
+            --require-live-ai \
+            --max-clicks "$MAX_CLICKS" \
+            --max-shots "$MAX_SHOTS"
+
+      - name: Upload QA reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veriflow-scheduled-report-${{ github.run_number }}
+          path: /tmp/vf_schedule/runs/
+          if-no-files-found: warn
+          retention-days: 14
