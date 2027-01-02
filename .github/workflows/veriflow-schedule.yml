@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: veriflow-scheduled-qa
@@ -28,6 +29,7 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       PYTHONPATH: ${{ github.workspace }}/veriflow/src
+      DB_PATH: .veriflow_state/veriflow_state.sqlite
 
     steps:
       - name: Checkout repository
@@ -60,19 +62,68 @@ jobs:
       - name: Install Playwright Chromium
         run: python -m playwright install --with-deps chromium
 
+      # Step 2: Safer cache key strategy (branch-scoped restore + run_id primary key)
       - name: Restore SQLite regression state cache
         id: state-cache
         uses: actions/cache@v4
         with:
           path: .veriflow_state
-          key: veriflow-sqlite-${{ github.ref_name }}-${{ github.run_number }}
+          key: veriflow-sqlite-${{ github.ref_name }}-${{ github.run_id }}
           restore-keys: |
             veriflow-sqlite-${{ github.ref_name }}-
             veriflow-sqlite-
 
+      # Step 5 (optional recovery hook): Download latest artifact DB if cache missed/expired
+      - name: Restore SQLite from latest artifact if cache missed
+        if: steps.state-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: veriflow-sqlite-db-*
+          path: /tmp/vf_artifact_restore
+          merge-multiple: true
+
+      - name: Apply recovered artifact DB if present
+        if: steps.state-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .veriflow_state
+          if [ ! -f "$DB_PATH" ]; then
+            LATEST_DB="$(find /tmp/vf_artifact_restore -name 'veriflow_state.sqlite' -type f | sort | tail -n 1 || true)"
+            if [ -n "$LATEST_DB" ]; then
+              cp "$LATEST_DB" "$DB_PATH"
+              echo "Restored SQLite from artifact: $LATEST_DB"
+            fi
+          fi
+
+      # Step 3: Snapshot DB before mutating it (using SQLite online backup when valid)
+      - name: Snapshot SQLite before QA run
+        run: |
+          mkdir -p .veriflow_state /tmp/vf_schedule/db_backup /tmp/vf_schedule/runs
+          if [ -f "$DB_PATH" ]; then
+            python3 - <<'EOF'
+import os, sqlite3, shutil
+src = os.environ["DB_PATH"]
+dst = "/tmp/vf_schedule/db_backup/veriflow_state.pre.sqlite"
+try:
+    s_conn = sqlite3.connect(src)
+    ok = s_conn.execute("PRAGMA integrity_check;").fetchone()[0]
+    if ok == "ok":
+        d_conn = sqlite3.connect(dst)
+        s_conn.backup(d_conn)
+        d_conn.close()
+        print("Created clean SQLite backup.")
+    else:
+        shutil.copy2(src, dst)
+        print("Copied raw DB to backup (integrity not ok).")
+    s_conn.close()
+except Exception as e:
+    shutil.copy2(src, dst)
+    print(f"Fallback raw copy backup due to: {e}")
+EOF
+          fi
+
       - name: Prepare target URLs list
         run: |
-          mkdir -p /tmp/vf_schedule
           cat <<'URLS' > /tmp/vf_schedule/urls.txt
           https://example.com
           https://httpbin.org/html
@@ -81,8 +132,8 @@ jobs:
 
       - name: Run Veriflow batch QA with live Gemini AI
         id: run-qa
+        continue-on-error: true
         run: |
-          mkdir -p .veriflow_state /tmp/vf_schedule/runs
           RUN_ID="sched_${{ github.run_number }}_${{ github.run_attempt }}"
           MAX_CLICKS="${{ github.event.inputs.max_clicks || '6' }}"
           MAX_SHOTS="${{ github.event.inputs.max_shots || '4' }}"
@@ -90,11 +141,51 @@ jobs:
           python veriflow/src/veriflow/subset5_pipeline.py \
             --urls-file /tmp/vf_schedule/urls.txt \
             --run-dir /tmp/vf_schedule/runs \
-            --db .veriflow_state/veriflow_state.sqlite \
+            --db "$DB_PATH" \
             --run-id "$RUN_ID" \
             --require-live-ai \
             --max-clicks "$MAX_CLICKS" \
             --max-shots "$MAX_SHOTS"
+
+      # Step 3 (recovery half): Verify integrity and restore pre-run snapshot if corrupted
+      - name: Verify SQLite integrity (fallback to pre-run snapshot if corrupt)
+        if: always()
+        run: |
+          if [ -f "$DB_PATH" ]; then
+            python3 - <<'EOF'
+import os, sqlite3, shutil
+db = os.environ["DB_PATH"]
+backup = "/tmp/vf_schedule/db_backup/veriflow_state.pre.sqlite"
+try:
+    conn = sqlite3.connect(db)
+    status = conn.execute("PRAGMA integrity_check;").fetchone()[0]
+    conn.close()
+    if status != "ok":
+        raise RuntimeError(f"integrity_check={status}")
+    print("SQLite integrity verified: ok")
+except Exception as e:
+    print(f"SQLite corrupt ({e}); restoring pre-run snapshot if available.")
+    if os.path.exists(backup):
+        shutil.copy2(backup, db)
+EOF
+          fi
+
+      # Step 1 & Step 4: Save SQLite snapshot artifact even on failure (and force-save cache entry)
+      - name: Upload SQLite state backup artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veriflow-sqlite-db-${{ github.run_number }}
+          path: .veriflow_state/veriflow_state.sqlite
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Save SQLite cache even if QA failed
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .veriflow_state
+          key: veriflow-sqlite-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload QA reports and screenshots
         if: always()
@@ -104,3 +195,8 @@ jobs:
           path: /tmp/vf_schedule/runs/
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Fail job if QA pipeline failed
+        if: steps.run-qa.outcome == 'failure'
+        run: exit 1
+        
