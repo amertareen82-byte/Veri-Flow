@@ -18,7 +18,7 @@
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; padding: 32px 16px; }
-    .container { max-width: 820px; margin: 0 auto; }
+    .container { max-width: 860px; margin: 0 auto; }
     h1 { margin: 0 0 6px; font-size: 2rem; letter-spacing: -0.02em; }
     .subtitle { color: var(--muted); margin: 0 0 28px; }
     .card {
@@ -50,10 +50,34 @@
     .links a:hover { text-decoration: underline; }
     pre {
       background: #0d1320; border: 1px solid var(--border); border-radius: 8px;
-      padding: 14px; overflow-x: auto; font-size: 0.82rem; color: #cbd5e1; max-height: 360px;
+      padding: 14px; overflow-x: auto; font-size: 0.85rem; color: #cbd5e1; max-height: 360px;
+      white-space: pre-wrap;
     }
+    .shots-title { margin: 18px 0 10px; font-size: 1rem; font-weight: 600; }
+    .shots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+    .shot-card {
+      background: #0d1320; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px; cursor: pointer; transition: border-color 0.15s ease;
+    }
+    .shot-card:hover { border-color: var(--accent); }
+    .shot-card img { width: 100%; height: 112px; object-fit: cover; border-radius: 6px; display: block; }
+    .shot-label { margin-top: 6px; font-size: 0.78rem; color: var(--muted); word-break: break-all; }
     .error { color: var(--fail); margin-top: 12px; font-size: 0.9rem; }
     .hidden { display: none; }
+
+    .modal {
+      position: fixed; inset: 0; background: rgba(3, 7, 18, 0.86);
+      display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50;
+    }
+    .modal.hidden { display: none; }
+    .modal-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      max-width: 960px; width: 100%; padding: 16px;
+    }
+    .modal-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .modal-top a { color: #60a5fa; font-size: 0.9rem; text-decoration: none; margin-right: 12px; }
+    .modal-box img { width: 100%; max-height: 75vh; object-fit: contain; border-radius: 8px; background: #090d16; }
+    .close-btn { background: #1e293b; padding: 6px 14px; font-size: 0.85rem; }
   </style>
 </head>
 <body>
@@ -99,6 +123,24 @@
         <a id="linkJson" target="_blank">Open report.json</a>
       </div>
       <pre id="rawOutput"></pre>
+
+      <div id="shotsSection" class="hidden">
+        <div class="shots-title">Screenshots (click to expand)</div>
+        <div id="shotsGrid" class="shots-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="shotModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-top">
+        <span id="modalTitle" style="font-size: 0.9rem; color: var(--muted);"></span>
+        <div>
+          <a id="modalNewTab" target="_blank">Open in new tab</a>
+          <button id="closeModal" class="close-btn" type="button">Close</button>
+        </div>
+      </div>
+      <img id="modalImg" alt="Captured screenshot" />
     </div>
   </div>
 
@@ -107,11 +149,51 @@
     const runBtn = document.getElementById("runBtn");
     const errorBox = document.getElementById("errorBox");
     const resultCard = document.getElementById("resultCard");
+    const shotsSection = document.getElementById("shotsSection");
+    const shotsGrid = document.getElementById("shotsGrid");
+    const shotModal = document.getElementById("shotModal");
+    const modalImg = document.getElementById("modalImg");
+    const modalTitle = document.getElementById("modalTitle");
+    const modalNewTab = document.getElementById("modalNewTab");
+
+    function openModal(shot) {
+      modalImg.src = shot.url;
+      modalTitle.textContent = shot.name;
+      modalNewTab.href = shot.url;
+      shotModal.classList.remove("hidden");
+    }
+
+    function closeModal() {
+      shotModal.classList.add("hidden");
+      modalImg.src = "";
+    }
+
+    document.getElementById("closeModal").addEventListener("click", closeModal);
+    shotModal.addEventListener("click", (e) => { if (e.target === shotModal) closeModal(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+    function normalizeShots(data) {
+      if (Array.isArray(data.screenshots) && data.screenshots.length) {
+        return data.screenshots.map((s) => ({
+          name: s.name || s.relative_path || "screenshot.png",
+          url: s.url || (s.relative_path ? `/api/screenshot/${data.run_id}/${s.relative_path}` : ""),
+        })).filter((s) => s.url);
+      }
+      const repShots = data.report && Array.isArray(data.report.screenshots) ? data.report.screenshots : [];
+      return repShots
+        .filter((s) => s && s.relative_path)
+        .map((s) => ({
+          name: `${s.viewport || "shot"} — ${s.label || ""} (${s.relative_path})`,
+          url: `/api/screenshot/${data.run_id}/${s.relative_path}`,
+        }));
+    }
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       errorBox.classList.add("hidden");
       resultCard.classList.add("hidden");
+      shotsGrid.innerHTML = "";
+      shotsSection.classList.add("hidden");
       runBtn.disabled = true;
       runBtn.textContent = "Running...";
 
@@ -140,9 +222,10 @@
         document.getElementById("linkHtml").href = data.links.html;
         document.getElementById("linkMd").href = data.links.md;
         document.getElementById("linkJson").href = data.links.json;
+
         const a = data.analysis || {};
         const r = data.report || {};
-        const summary = a.summary || a.overview || a.explanation || r.summary || "No plain-English summary returned.";
+        const summary = a.summary || a.overview || a.explanation || r.summary || JSON.stringify(r.metrics || {}, null, 2);
         const issues = Array.isArray(a.issues) ? a.issues : (Array.isArray(a.findings) ? a.findings : []);
         const lines = [
           `Status: ${data.final_status}`,
@@ -162,6 +245,26 @@
           lines.push("", "Findings: No major issues flagged.");
         }
         document.getElementById("rawOutput").textContent = lines.join("\n");
+
+        const shots = normalizeShots(data);
+        if (shots.length) {
+          shots.forEach((shot) => {
+            const card = document.createElement("div");
+            card.className = "shot-card";
+            const img = document.createElement("img");
+            img.src = shot.url;
+            img.alt = shot.name;
+            img.loading = "lazy";
+            const label = document.createElement("div");
+            label.className = "shot-label";
+            label.textContent = shot.name;
+            card.appendChild(img);
+            card.appendChild(label);
+            card.addEventListener("click", () => openModal(shot));
+            shotsGrid.appendChild(card);
+          });
+          shotsSection.classList.remove("hidden");
+        }
 
         resultCard.classList.remove("hidden");
       } catch (err) {
